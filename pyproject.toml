@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "personal-system-inspector"
-version = "1.2.0"
-description = "个人系统统一巡检中心"
+version = "2.0.0"
+description = "个人系统统一监控平台（服务器/应用/业务三层监控）"
 requires-python = ">=3.12"
 dependencies = [
   "APScheduler>=3.10,<4",
@@ -35,7 +35,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-app = ["templates/*.html", "static/*"]
+app = ["templates/*.html", "static/*", "static/js/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

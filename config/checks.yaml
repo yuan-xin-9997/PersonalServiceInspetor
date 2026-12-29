@@ -64,6 +64,110 @@ checks:
   - {id: pub-ocr, name: OCR 服务（公网）, category: service, type: http, url: 'https://ocr.yuan-xin.top/health', expected_status: [200]}
   - {id: pub-policy, name: 政策分析（公网）, category: service, type: http, url: 'https://policy.yuan-xin.top/health/live', expected_status: [200]}
 
+  # 投资决策支持系统（IDSS）应用层监控：健康接口、运行信息、systemd 单元与公网入口。
+  - name: IDSS 健康检查（内网）
+    id: app-idss-health-internal
+    category: service
+    type: http
+    service: 投资决策支持系统
+    description: 投资决策支持系统内网健康接口
+    url: 'http://192.168.0.111:32080/api/health'
+    expected_status: [200]
+    json_assertions: [{path: status, equals: ok}]
+  - name: IDSS 健康检查（公网）
+    id: app-idss-health-public
+    category: service
+    type: http
+    service: 投资决策支持系统
+    description: 投资决策支持系统公网健康接口与 TLS 证书
+    url: 'https://invest.yuan-xin.top/api/health'
+    expected_status: [200]
+    json_assertions: [{path: status, equals: ok}]
+  - name: IDSS 运行信息
+    id: app-idss-info
+    category: service
+    type: http
+    service: 投资决策支持系统
+    description: 投资决策支持系统运行时长与版本
+    url: 'http://192.168.0.111:32080/api/system/info'
+    expected_status: [200]
+    json_assertions: [{path: app_name, equals: 投资决策支持系统}]
+    json_metrics: {uptime_seconds: uptime_seconds, app_version: version}
+    indicators:
+      - {key: uptime_seconds, label: 应用运行时长, unit: 秒}
+      - {key: app_version, label: 应用版本, unit: ''}
+  - name: IDSS systemd 服务
+    id: app-idss-systemd
+    category: service
+    type: systemd_ssh
+    service: 投资决策支持系统
+    description: 通过 systemd 采集 invest-dss.service 的运行状态、重启次数和内存
+    host: 192.168.0.111
+    unit: invest-dss.service
+    display_name: 投资决策支持系统
+    username_env: UBUNTU_SSH_USERNAME
+    password_env: UBUNTU_SSH_PASSWORD
+    key_path_env: UBUNTU_SSH_KEY_PATH
+
+  # 投资决策支持系统（IDSS）业务层监控：只读调用业务 API 并采集业务 KPI。
+  # 凭据只从共享 .env 读取，不写入本文件；缺失时检查项为 UNKNOWN。
+  - name: IDSS 数据健康
+    id: biz-idss-data-health
+    category: business
+    type: business
+    preset: idss_health_data
+    service: 投资决策支持系统
+    description: 数据健康接口：行情/估值/宏观数据新鲜度、近期任务失败与健康检查结果
+    base_url: 'http://192.168.0.111:32080'
+    username_env: IDSS_API_USERNAME
+    password_env: IDSS_API_PASSWORD
+    timeout_seconds: 10
+    indicators:
+      - {key: health_error_count, label: 健康检查错误数, unit: 项, warning: 1, critical: 1}
+      - {key: health_warn_count, label: 健康检查警告数, unit: 项, warning: 1, critical: 3}
+      - {key: recent_task_failures, label: 近期任务失败数, unit: 个, warning: 1, critical: 3}
+      - {key: market_lag_days, label: 行情数据落后天数, unit: 天, warning: 5, critical: 15}
+      - {key: market_stale_symbols, label: 行情过期标的数, unit: 个, warning: 50, critical: 200}
+      - {key: valuation_stale_count, label: 估值过期标的数, unit: 个, warning: 50, critical: 200}
+      - {key: macro_last_sync_age_hours, label: 宏观数据最近同步时长, unit: 小时, warning: 48, critical: 168}
+  - name: IDSS 同步状态
+    id: biz-idss-sync
+    category: business
+    type: business
+    preset: idss_sync_status
+    service: 投资决策支持系统
+    description: 同步任务调度器运行状态、失败任务数与超时运行任务
+    base_url: 'http://192.168.0.111:32080'
+    username_env: IDSS_API_USERNAME
+    password_env: IDSS_API_PASSWORD
+    timeout_seconds: 10
+    critical_failed: 2
+    stale_running_minutes: 120
+    require_scheduler: true
+    indicators:
+      - {key: sync_scheduler_enabled, label: 同步调度器已启用, unit: '', mode: min, warning: 1}
+      - {key: sync_scheduler_running, label: 同步调度器运行中, unit: '', mode: min, warning: 1, critical: 1}
+      - {key: sync_failed, label: 失败同步任务数, unit: 个, warning: 1, critical: 2}
+      - {key: sync_stale_running, label: 超时运行任务数, unit: 个, warning: 1, critical: 2}
+      - {key: sync_total, label: 同步任务总数, unit: 个}
+  - name: IDSS 任务中心
+    id: biz-idss-tasks
+    category: business
+    type: business
+    preset: idss_tasks
+    service: 投资决策支持系统
+    description: 任务中心近期执行结果：失败任务、运行中任务与缺少运行记录的任务
+    base_url: 'http://192.168.0.111:32080'
+    username_env: IDSS_API_USERNAME
+    password_env: IDSS_API_PASSWORD
+    timeout_seconds: 10
+    critical_failed: 3
+    indicators:
+      - {key: tasks_failed, label: 最近失败任务数, unit: 个, warning: 1, critical: 3}
+      - {key: tasks_missing_run, label: 无运行记录任务数, unit: 个, warning: 1, critical: 3}
+      - {key: tasks_running, label: 当前运行中任务数, unit: 个}
+      - {key: tasks_total, label: 任务总数, unit: 个}
+
   # 数据库检查仅执行只读 SHOW/SELECT。
   - {id: db-postgres, name: NAS PostgreSQL, category: database, type: postgres, host_env: POSTGRES_HOST, port_env: POSTGRES_PORT, username_env: POSTGRES_USER, password_env: POSTGRES_PASSWORD, database_env: POSTGRES_DB}
   - {id: db-mysql, name: CentOS MySQL, category: database, type: mysql, host_env: MYSQL_HOST, port_env: MYSQL_PORT, username_env: MYSQL_USER, password_env: MYSQL_PASSWORD, database_env: MYSQL_DB}

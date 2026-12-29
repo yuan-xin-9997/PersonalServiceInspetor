@@ -1,7 +1,7 @@
 {
   "app": {
     "name": "个人系统统一巡检中心",
-    "version": "1.2.0",
+    "version": "2.0.0",
     "host": "0.0.0.0",
     "port": 31880,
     "timezone": "Asia/Shanghai",
@@ -16,7 +16,11 @@
     "enabled": true,
     "mode": "interval",
     "inspection_interval_minutes": 15,
-    "inspection_times": ["09:00", "15:00", "21:00"],
+    "inspection_times": [
+      "09:00",
+      "15:00",
+      "21:00"
+    ],
     "inspection_window_start": "00:00",
     "inspection_window_end": "23:59",
     "daily_report_enabled": true,
@@ -37,5 +41,9 @@
     "retention_days": 30,
     "max_bytes": 10485760,
     "backup_count": 14
+  },
+  "monitoring": {
+    "retention_days": 30,
+    "trend_days": 30
   }
 }

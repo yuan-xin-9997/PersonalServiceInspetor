@@ -1,12 +1,47 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 - {{ app_name }}</title><link rel="stylesheet" href="/static/app.css"></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>登录 - {{ app_name }}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
 <body class="login-shell">
-  <form class="login-card" method="post" action="/login">
-    <h1>{{ app_name }}</h1><p>登录后查看巡检状态与历史</p>
-    {% if error %}<div class="error">{{ error }}</div>{% endif %}
-    <label>用户名<input name="username" autocomplete="username" required></label>
-    <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
-    <button type="submit">登录</button>
-  </form>
-</body></html>
+  <main class="login-layout">
+    <section class="login-intro" aria-hidden="true">
+      <div class="login-brand">
+        <span class="login-mark">
+          <svg viewBox="0 0 48 48" width="38" height="38"><rect x="3" y="3" width="42" height="42" rx="12" fill="currentColor"/><path d="M11 28h7l4-11 6 17 4-10h5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span>INSPECTOR <small>2.0</small></span>
+      </div>
+      <h2>三层监控<br>让每个系统状态清晰可见</h2>
+      <p>从服务器资源、应用健康到业务 KPI，统一采集、统一告警、统一追踪。</p>
+      <ul class="login-layers">
+        <li class="server"><i></i><strong>服务器层</strong><span>主机资源 · 容器运行</span></li>
+        <li class="application"><i></i><strong>应用层</strong><span>接口 · 数据库 · 日志 · systemd</span></li>
+        <li class="business"><i></i><strong>业务层</strong><span>IDSS 数据健康 · 同步 · 任务 KPI</span></li>
+      </ul>
+    </section>
+    <section class="login-card">
+      <div class="login-card-head">
+        <h1>{{ app_name }}</h1>
+        <p class="login-sub">登录后查看监控总览与巡检状态 · 时间均为北京时间</p>
+      </div>
+      {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="/login" class="login-form">
+        <label>用户名
+          <input name="username" autocomplete="username" placeholder="请输入用户名" required autofocus>
+        </label>
+        <label>密码
+          <input name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+        </label>
+        <button class="primary btn-block" type="submit">登录监控中心</button>
+      </form>
+      <p class="login-foot">个人系统统一监控平台 · 仅限授权用户访问</p>
+    </section>
+  </main>
+</body>
+</html>
