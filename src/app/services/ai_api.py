@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import os
 import secrets
+from contextlib import contextmanager
 from datetime import datetime
 from html import escape
 from typing import Annotated, Any
@@ -12,6 +13,7 @@ from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Requ
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from mcp.server import MCPServer
+from mcp.server.auth import routes as mcp_auth_routes
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.transport_security import TransportSecuritySettings
@@ -24,6 +26,31 @@ from .ai_service import SCOPES, AIService, Principal
 Offset = Annotated[int, Query(ge=0, le=1000000)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
+
+
+@contextmanager
+def intranet_http_issuer(base: str):
+    """Permit only the configured intranet HTTP issuer while building OAuth routes.
+
+    MCP SDK rejects non-loopback HTTP issuers per RFC 8414 unless they use HTTPS.
+    This deployment is explicitly intranet HTTP-only, so relax that check for the
+    exact configured issuer during route construction, then restore the SDK
+    validator. A configured HTTPS base is rejected before reaching this helper.
+    """
+    original = mcp_auth_routes.validate_issuer_url
+
+    def validate(url):
+        if url.scheme == "http" and str(url).rstrip("/") == base.rstrip("/"):
+            if url.fragment or url.query:
+                raise ValueError("Issuer URL must not have a fragment or query string")
+            return
+        original(url)
+
+    mcp_auth_routes.validate_issuer_url = validate
+    try:
+        yield
+    finally:
+        mcp_auth_routes.validate_issuer_url = original
 
 
 class StrictModel(BaseModel):
@@ -128,6 +155,9 @@ def install_ai(application, runtime, current_user):
         )).rstrip("/")
     if not base:
         raise RuntimeError("app.public_base_url is required for OAuth resource binding")
+    parsed_base = urlparse(base)
+    if parsed_base.scheme != "http" or not parsed_base.netloc:
+        raise RuntimeError("AI public base URL must be a plain HTTP URL for intranet-only mode")
     oauth = InspectorOAuth(service, base)
     runtime.ai_base_url = base
     bearer = HTTPBearer(
@@ -231,7 +261,6 @@ def install_ai(application, runtime, current_user):
         csrf = request.session.setdefault("csrf", secrets.token_urlsafe(32))
         allowed = service.allowed_scopes(user["username"])
         return {
-            "require_https": os.getenv("AI_REQUIRE_HTTPS", "").lower() in {"1", "true"},
             "csrf": csrf,
             "scopes": [
                 {"id": key, "description": SCOPES[key][0]} for key in SCOPES if key in allowed
@@ -422,15 +451,16 @@ def install_ai(application, runtime, current_user):
     origins = runtime.settings.security.get(
         "allowed_origins", [base, runtime.settings.app.get("public_base_url", base)]
     )
-    mcp_app = mcp.streamable_http_app(
-        json_response=True,
-        stateless_http=True,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=list(set([host, *hosts])),
-            allowed_origins=origins,
-        ),
-    )
+    with intranet_http_issuer(base):
+        mcp_app = mcp.streamable_http_app(
+            json_response=True,
+            stateless_http=True,
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=True,
+                allowed_hosts=list(set([host, *hosts])),
+                allowed_origins=origins,
+            ),
+        )
     application.mount("/", mcp_app)
     runtime.mcp = mcp
     return service

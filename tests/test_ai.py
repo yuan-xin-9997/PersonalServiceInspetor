@@ -7,9 +7,11 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.auth import routes as mcp_auth_routes
 
 from app.ai_service import SCOPES, digest, now
 from app.database import AICredential, AIJob, AISecret, AuditEvent, UserPermission
@@ -210,9 +212,9 @@ def test_rate_limit_and_origin(settings_factory):
 
 def test_oauth_pkce_refresh_resource_binding_and_revoke(settings_factory):
     app = create_app(settings_factory(), start_scheduler=False)
-    with TestClient(app, base_url="https://testserver") as c:
+    with TestClient(app, base_url="http://testserver") as c:
         metadata = c.get("/.well-known/oauth-protected-resource/mcp").json()
-        assert metadata["resource"] == "https://testserver/mcp"
+        assert metadata["resource"] == "http://testserver/mcp"
         assert c.get("/.well-known/oauth-authorization-server").json()[
             "code_challenge_methods_supported"
         ] == ["S256"]
@@ -240,7 +242,7 @@ def test_oauth_pkce_refresh_resource_binding_and_revoke(settings_factory):
             "code_challenge": challenge,
             "code_challenge_method": "S256",
             "scope": "status:read",
-            "resource": "https://testserver/mcp",
+            "resource": "http://testserver/mcp",
             "state": "test-state",
         }
         assert (
@@ -322,14 +324,14 @@ async def test_real_sdk_initialize_discover_read_and_safe_write(settings_factory
         service = app.state.runtime.ai
         cred = service.create_credential("admin", "SDK", list(SCOPES), now() + 3600)
         p = service.authenticate(cred["secret"])
-        token = service.issue_tokens(p, "sdk-test", "https://testserver/mcp")["access_token"]
+        token = service.issue_tokens(p, "sdk-test", "http://testserver/mcp")["access_token"]
         async with (
             httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
-                base_url="https://testserver",
+                base_url="http://testserver",
                 headers={"Authorization": "Bearer " + token},
             ) as http,
-            streamable_http_client("https://testserver/mcp", http_client=http) as streams,
+            streamable_http_client("http://testserver/mcp", http_client=http) as streams,
             ClientSession(streams[0], streams[1]) as client,
         ):
             init = await client.initialize()
@@ -379,7 +381,7 @@ async def test_recover_queued_job_results_and_owner_isolation(settings_factory):
         with service.db.session() as s:
             s.get(UserPermission, "viewer").pages = ["ai", "tasks"]
         other = service.create_credential("viewer", "other", ["tasks:read"], now() + 3600)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://testserver") as http:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as http:
             assert (await http.get("/api/v1/tasks/queued", headers={"Authorization": "Bearer " + other["secret"]})).status_code == 404
 
 
@@ -402,7 +404,7 @@ def test_expired_token_admin_downgrade_and_metadata_no_plaintext(settings_factor
 
 def test_browser_test_protocol_and_paginated_credentials(settings_factory):
     app = create_app(settings_factory(), start_scheduler=False)
-    with TestClient(app, base_url="https://testserver") as c:
+    with TestClient(app, base_url="http://testserver") as c:
         csrf = login(c)
         issued = create(c, csrf).json()
         other = create(c, csrf).json()
@@ -422,17 +424,40 @@ def test_browser_test_protocol_and_paginated_credentials(settings_factory):
         assert c.post("/api/v1/token", headers=headers).status_code == 401
 
 
-def test_production_tls_boundary_preserves_legacy_web(settings_factory, monkeypatch):
-    monkeypatch.setenv("AI_REQUIRE_HTTPS", "true")
+def test_intranet_http_boundary_exposes_ai_and_ignores_legacy_tls_env(settings_factory, monkeypatch):
+    monkeypatch.setenv("AI_PUBLIC_BASE_URL", "http://testserver")
+    for key, value in {
+        "AI_REQUIRE_HTTPS": "true",
+        "AI_TLS_HOST": "192.0.2.10",
+        "AI_TLS_PORT": "31881",
+        "AI_TLS_CERTFILE": "/nonexistent/server.crt",
+        "AI_TLS_KEYFILE": "/nonexistent/server.key",
+    }.items():
+        monkeypatch.setenv(key, value)
+    original_validator = mcp_auth_routes.validate_issuer_url
     app = create_app(settings_factory(), start_scheduler=False)
-    with TestClient(app) as c:
+    assert mcp_auth_routes.validate_issuer_url is original_validator
+    with TestClient(app, base_url="http://testserver") as c:
         assert c.get("/health/ready").status_code == 200
         csrf = login(c)
+        info = c.get("/api/ai/info").json()
+        assert "require_https" not in info
+        for key in ["api_url", "openapi_url", "docs_url", "mcp_url", "token_url", "oauth_metadata_url"]:
+            assert info[key].startswith("http://testserver"), (key, info[key])
         assert c.get("/api/summary").status_code == 200
-        assert c.get("/api/ai/info").json()["require_https"] is True
-        assert create(c, csrf).status_code == 403
-        for path in ["/mcp", "/token", "/revoke", "/register", "/api/v1/token"]:
-            assert c.post(path, json={}).status_code == 403
-    with TestClient(create_app(app.state.runtime.settings, start_scheduler=False), base_url="https://testserver") as c:
-        csrf = login(c)
-        assert create(c, csrf).status_code == 201
+        created = create(c, csrf)
+        assert created.status_code == 201
+        key = created.json()["secret"]
+        assert c.get("/api/v1/summary", headers={"Authorization": "Bearer " + key}).status_code == 200
+        assert c.get("/api/v1/checks", headers={"Authorization": "Bearer " + key}).status_code == 403
+        assert c.post("/mcp", json={}).status_code == 401
+        assert c.get("/.well-known/oauth-protected-resource/mcp").json()["resource"] == "http://testserver/mcp"
+        authorization = c.get("/.well-known/oauth-authorization-server").json()
+        assert authorization["issuer"] == "http://testserver"
+        assert "S256" in authorization["code_challenge_methods_supported"]
+
+
+def test_ai_base_url_rejects_https_for_intranet_mode(settings_factory, monkeypatch):
+    monkeypatch.setenv("AI_PUBLIC_BASE_URL", "https://192.168.0.111:31881")
+    with pytest.raises(RuntimeError, match="plain HTTP"):
+        create_app(settings_factory(), start_scheduler=False)

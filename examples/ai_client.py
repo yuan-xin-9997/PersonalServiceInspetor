@@ -1,9 +1,8 @@
-"""Official SDK MCP client; inject secrets and CA path through protected environment variables."""
+"""Official SDK MCP client for the intranet HTTP endpoint; inject secrets via protected environment variables."""
 from __future__ import annotations
 
 import asyncio
 import os
-import ssl
 import time
 
 import httpx
@@ -12,15 +11,15 @@ from mcp.client.streamable_http import streamable_http_client
 
 
 class AutomaticToken(httpx.Auth):
-    def __init__(self, base: str, key: str, context: ssl.SSLContext):
-        self.base, self.key, self.context = base, key, context
+    def __init__(self, base: str, key: str):
+        self.base, self.key = base, key
         self.token, self.expiry = "", 0
         self.lock = asyncio.Lock()
 
     async def async_auth_flow(self, request):
         async with self.lock:
             if time.time() >= self.expiry - 30:
-                async with httpx.AsyncClient(verify=self.context) as client:
+                async with httpx.AsyncClient(trust_env=False) as client:
                     response = await client.post(self.base + "/api/v1/token", headers={"Authorization": "Bearer " + self.key})
                     response.raise_for_status()
                     grant = response.json()
@@ -32,12 +31,11 @@ class AutomaticToken(httpx.Auth):
 
 async def main():
     base = os.environ["INSPECTOR_URL"].rstrip("/")
-    if not base.startswith("https://"):
-        raise ValueError("Remote clients must use HTTPS")
-    context = ssl.create_default_context(cafile=os.environ.get("INSPECTOR_CA_FILE"))
-    auth = AutomaticToken(base, os.environ["INSPECTOR_API_KEY"], context)
+    if not base.startswith("http://"):
+        raise ValueError("This intranet deployment uses HTTP only")
+    auth = AutomaticToken(base, os.environ["INSPECTOR_API_KEY"])
     async with (
-        httpx.AsyncClient(auth=auth, verify=context, timeout=30) as http,
+        httpx.AsyncClient(auth=auth, timeout=30, trust_env=False) as http,
         streamable_http_client(base + "/mcp", http_client=http) as streams,
         ClientSession(streams[0], streams[1]) as client,
     ):

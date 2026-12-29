@@ -449,6 +449,18 @@ def test_documentation_and_packaging_cover_the_2_0_release():
     deployment = (ROOT / "docs" / "部署说明.md").read_text(encoding="utf-8")
     assert "IDSS_API_USERNAME" in deployment and "app.json" in deployment
     assert "Node" in deployment and "pytest" in deployment
+    ai_guide = (ROOT / "docs" / "AI接入说明.md").read_text(encoding="utf-8")
+    security = (ROOT / "docs" / "安全说明.md").read_text(encoding="utf-8")
+    assert "http://192.168.0.111:31880" in ai_guide
+    assert "内网 HTTP" in security
+    for name, text in [
+        ("README", readme),
+        ("部署说明", deployment),
+        ("AI接入说明", ai_guide),
+        ("安全说明", security),
+    ]:
+        assert "https://192.168.0.111:31881" not in text, name
+    assert "31881" not in readme
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'static/js/*' in pyproject and 'static/*' in pyproject
     assert 'version = "2.0.0"' in pyproject

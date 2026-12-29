@@ -46,7 +46,7 @@ PIP_DISABLE_PIP_VERSION_CHECK=1 "$RELEASE_DIR/.venv/bin/pip" install \
 "$RELEASE_DIR/.venv/bin/python" -c 'import app, uvicorn; print("Production virtualenv ready")'
 
 touch "$SHARED_DIR/.env"
-grep -Ev '^(APP_SECRET_KEY|ADMIN_INITIAL_PASSWORD|RUN_API_TOKEN|APP_VERSION|INSPECTOR_IMAGE|INSPECTOR_PORT|UBUNTU_SSH_USERNAME|UBUNTU_SSH_PASSWORD|CENTOS_SSH_USERNAME|CENTOS_SSH_PASSWORD|POSTGRES_HOST|POSTGRES_PORT|POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB|MYSQL_HOST|MYSQL_PORT|MYSQL_USER|MYSQL_PASSWORD|MYSQL_DB|JENKINS_URL|JENKINS_USERNAME|JENKINS_API_TOKEN|SMTP_HOST|SMTP_PORT|SMTP_USERNAME|SMTP_PASSWORD|SMTP_FROM|SMTP_TO|SMTP_USE_SSL)=' "$SHARED_DIR/.env" > "$SHARED_DIR/.env.next" || true
+grep -Ev '^(APP_SECRET_KEY|ADMIN_INITIAL_PASSWORD|RUN_API_TOKEN|APP_VERSION|INSPECTOR_IMAGE|INSPECTOR_PORT|UBUNTU_SSH_USERNAME|UBUNTU_SSH_PASSWORD|CENTOS_SSH_USERNAME|CENTOS_SSH_PASSWORD|POSTGRES_HOST|POSTGRES_PORT|POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB|MYSQL_HOST|MYSQL_PORT|MYSQL_USER|MYSQL_PASSWORD|MYSQL_DB|JENKINS_URL|JENKINS_USERNAME|JENKINS_API_TOKEN|SMTP_HOST|SMTP_PORT|SMTP_USERNAME|SMTP_PASSWORD|SMTP_FROM|SMTP_TO|SMTP_USE_SSL|AI_TLS_HOST|AI_TLS_PORT|AI_TLS_CERTFILE|AI_TLS_KEYFILE|AI_REQUIRE_HTTPS)=' "$SHARED_DIR/.env" > "$SHARED_DIR/.env.next" || true
 {
   printf 'APP_SECRET_KEY=%s\n' "$C_APP_SECRET"; printf 'ADMIN_INITIAL_PASSWORD=%s\n' "$C_ADMIN_PASSWORD"; printf 'RUN_API_TOKEN=%s\n' "$C_RUN_TOKEN"
   printf 'UBUNTU_SSH_USERNAME=%s\nUBUNTU_SSH_PASSWORD=%s\n' "$C_UBUNTU_USER" "$C_UBUNTU_PASSWORD"
@@ -98,25 +98,31 @@ until curl --fail --silent --max-time 5 "http://127.0.0.1:$INTERNAL_PORT/health/
   sleep 5
 done
 
-# Verify TLS and OAuth discovery from the configured LAN address, using the internal CA.
+# Verify plain HTTP readiness and OAuth discovery from the configured LAN address.
 "$RELEASE_DIR/.venv/bin/python" - "$SHARED_DIR" <<'PY'
-import json, pathlib, ssl, sys, urllib.request
+import json, pathlib, sys, urllib.request
 root = pathlib.Path(sys.argv[1])
-values = dict(line.split('=', 1) for line in (root / '.env').read_text().splitlines() if '=' in line and not line.startswith('#'))
-base = values.get('AI_PUBLIC_BASE_URL')
-if base:
-    ca = root / 'tls/ca.crt'
-    context = ssl.create_default_context(cafile=str(ca)) if ca.exists() else ssl.create_default_context()
-    for path in ['/health/ready', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']:
-        with urllib.request.urlopen(base + path, context=context, timeout=15) as response:
-            data = json.load(response)
-        if path == '/health/ready':
-            assert data['database'] is True
-        elif 'protected-resource' in path:
-            assert data['resource'] == base + '/mcp'
-        else:
-            assert 'S256' in data['code_challenge_methods_supported']
-    print('TLS, OAuth discovery and resource binding verified')
+values = {}
+for line in (root / '.env').read_text(encoding='utf-8').splitlines():
+    if '=' in line and not line.lstrip().startswith('#'):
+        key, value = line.split('=', 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+app_config = json.loads((root / 'config/app.json').read_text(encoding='utf-8')).get('app', {})
+base = (values.get('AI_PUBLIC_BASE_URL') or app_config.get('ai_public_base_url') or app_config.get('public_base_url') or '').rstrip('/')
+assert base, 'AI_PUBLIC_BASE_URL or app.public_base_url is required for OAuth resource binding'
+assert base.startswith('http://'), 'Intranet AI base URL must use HTTP'
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+for path in ['/health/ready', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']:
+    with opener.open(base + path, timeout=15) as response:
+        data = json.load(response)
+    if path == '/health/ready':
+        assert data['database'] is True
+    elif 'protected-resource' in path:
+        assert data['resource'] == base + '/mcp'
+    else:
+        assert data['issuer'] == base
+        assert 'S256' in data['code_challenge_methods_supported']
+print('HTTP, OAuth discovery and resource binding verified')
 PY
 
 # Keep the active release plus exactly two rollback releases.

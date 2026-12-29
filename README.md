@@ -2,8 +2,8 @@
 
 个人系统统一监控平台 **2.0**。在原有主机/服务巡检、事件去抖、每日日报与 AI 接入的基础上，推倒重写为 **服务器层 / 应用层 / 业务层** 三层监控系统：采集时序指标、提供分层总览与指标趋势、支持业务 KPI 阈值告警，并优先接入 **投资决策支持系统（IDSS）** 作为首个业务监控对象。
 
-- 原网页：`http://192.168.0.111:31880/`；AI HTTPS 入口：`https://192.168.0.111:31881/`（内网 CA）。
-- API / OpenAPI：`https://192.168.0.111:31881/api/v1`、`/openapi.json`、`/docs`；MCP：`/mcp`。详见 [AI 接入说明](docs/AI接入说明.md)。
+- 网页 / API / MCP 统一入口：`http://192.168.0.111:31880/`（内网纯 HTTP，不启动 HTTPS/TLS 监听）。
+- AI API / OpenAPI：`http://192.168.0.111:31880/api/v1`、`/openapi.json`、`/docs`；MCP：`/mcp`。详见 [AI 接入说明](docs/AI接入说明.md)。
 - 本文档覆盖：系统介绍、监控模型、页面、配置、部署、运维与访问方式。
 
 ## 2.0 核心能力
@@ -82,7 +82,7 @@ IDSS 业务阈值摘要（完整见 `config/checks.yaml`）：健康错误数 �
 |---|---|---|
 | `config/app.json` | 应用名称、端口、时区、数据库、调度、邮件、日志、`monitoring` 保留策略 | 首次创建；线上 `shared/config/app.json` **增量发布不覆盖** |
 | `config/checks.yaml` | 巡检项定义、断言、阈值、`indicators`、IDSS 应用/业务配置、`business`/`systemd_ssh` 检查 | 随代码版本发布，覆盖线上共享副本 |
-| `.env` / 共享 `.env` | 所有密码、Token、SSH、SMTP、IDSS 凭据与 AI HTTPS 配置，由 Jenkins Credentials 注入 | 共享 `.env` 保留未知键；新键首次需运维写入，权限 600 |
+| `.env` / 共享 `.env` | 所有密码、Token、SSH、SMTP、IDSS 凭据与 AI 内网 HTTP 基址配置，由 Jenkins Credentials 注入 | 共享 `.env` 保留未知键；新键首次需运维写入，权限 600；旧 TLS 键由发布脚本清理 |
 | SQLite `inspection_settings` / `check_settings` | 页面修改的调度、阈值与检查项开关，优先级高于文件默认值 | 位于共享 data，跨版本保留 |
 | `.env.example` | 环境变量清单（仅占位，无真实值） | 仓库维护 |
 
@@ -190,7 +190,7 @@ export CHECKS_CONFIG_PATH=config/checks.yaml
 .venv/bin/ruff check .
 .venv/bin/pytest -q
 .venv/bin/python -m compileall -q src deploy examples
-bash -n deploy/jenkins-deploy.sh deploy/init-ai-tls.sh
+bash -n deploy/jenkins-deploy.sh
 node --check src/app/static/js/charts.js
 node --check src/app/static/js/monitoring.js
 node --check src/app/static/js/app.js
@@ -203,5 +203,5 @@ node --check src/app/static/js/app.js
 - 单进程 Uvicorn；调度器、限流与业务 Token 缓存位于进程内存，不支持多实例。
 - 旧数据库只增表 `metric_samples`，不自动迁移旧数据；旧 `check_results` 趋势回退仅扫描最近 2000 条。
 - 业务检查依赖 IDSS 接口结构；IDSS 字段变更需同步调整预设解析与测试。
-- 内网 HTTPS AI 入口使用自签内部 CA；普通 HTTP 入口保留页面与巡检，不用于机器凭据传输。
+- 系统自身仅提供内网 HTTP 入口（31880），不启动 HTTPS/TLS 监听，不要求内部 CA 或证书；请仅在可信内网使用，不要暴露到公网。外部巡检目标仍可配置 HTTPS 并采集 TLS 剩余天数。
 - CentOS 7 已停止常规安全维护；建议限制网络访问并规划升级。

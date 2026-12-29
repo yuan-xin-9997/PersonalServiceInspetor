@@ -6,7 +6,7 @@ import os
 import secrets
 import time
 from collections import defaultdict, deque
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -124,26 +124,10 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
             runtime.scheduler.start()
             if runtime.store.schedule().get("run_on_startup", True):
                 runtime.startup_task = asyncio.create_task(runtime.engine.run_all(trigger="startup"))
+        # Intranet HTTP-only deployment: Uvicorn serves plain HTTP and the
+        # application never starts a second HTTPS/TLS listener.
         async with runtime.mcp.session_manager.run():
-            tls_server = None
-            tls_task = None
-            if os.getenv("AI_TLS_CERTFILE"):
-                import uvicorn
-
-                class TLSListener(uvicorn.Server):
-                    @contextmanager
-                    def capture_signals(self):
-                        yield
-
-                tls_server = TLSListener(uvicorn.Config(application,
-                    host=os.environ["AI_TLS_HOST"], port=int(os.environ["AI_TLS_PORT"]),
-                    ssl_certfile=os.environ["AI_TLS_CERTFILE"], ssl_keyfile=os.environ["AI_TLS_KEYFILE"],
-                    lifespan="off", access_log=False, proxy_headers=False))
-                tls_task = asyncio.create_task(tls_server.serve())
             yield
-            if tls_server:
-                tls_server.should_exit = True
-                await tls_task
         await runtime.ai.stop()
         await runtime.stop()
 
@@ -414,10 +398,6 @@ def create_app(settings: Settings | None = None, start_scheduler: bool = True) -
         machine_path = path.startswith(("/api/v1", "/mcp"))
         sensitive = machine_path or path.startswith(("/api/ai", "/ai/consent")) or path in {"/token", "/authorize", "/register", "/revoke"}
         response = None
-        if os.getenv("AI_REQUIRE_HTTPS", "").lower() in {"1", "true"} and request.url.scheme != "https" and (
-            machine_path or path in {"/token", "/revoke", "/register", "/authorize"} or path.startswith("/ai/consent") or (path.startswith("/api/ai") and path != "/api/ai/info")
-        ):
-            response = JSONResponse({"error": {"code": 403, "message": "AI 凭据与业务调用必须使用配置的 HTTPS 入口"}}, status_code=403)
         if path.startswith("/mcp"):
             raw = request.headers.get("authorization", "")
             if raw.startswith("Bearer "):
